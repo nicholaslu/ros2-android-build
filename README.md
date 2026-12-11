@@ -174,8 +174,10 @@ A bot on `main` (`.github/workflows/ros-release-bot.yml`) checks `ros2/ros2`
 daily. When a humble release newer than the pin is published, it updates
 `ros2_java_android.repos` on a `bot/<tag>` branch: every repository that matches
 the old release's `ros2.repos` moves to the new version, and deliberate deviations
-are kept and listed. It then builds that branch and opens a pull request into
-`humble`:
+are kept and listed. `rmw_zenoh` isn't in `ros2.repos` for humble, so it is set to
+the version in the humble apt repository instead, which is what Ubuntu users get (any
+entry marked `# release-bot: follow-apt` is handled this way). It then builds that
+branch and opens a pull request into `humble`:
 
 - **build passed** — a pull request labelled `ready-to-release`. Review it, merge,
   then tag as above.
