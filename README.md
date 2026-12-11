@@ -18,6 +18,16 @@ Each branch's pin is recorded in the `# ros2-release:` line at the top of its
 [ros2/ros2 release](https://github.com/ros2/ros2/releases) tag. That line is the
 single source of truth: CI refuses to publish a release whose tag disagrees with it.
 
+### New upstream releases
+
+A [scheduled workflow](.github/workflows/ros-release-bot.yml) checks `ros2/ros2`
+daily. When a distro has a published release newer than its pin, the bot updates
+that branch's repos file on a `bot/<tag>` branch, builds it, and opens a pull
+request into the distro branch: ready for review if it built, a draft asking for
+patch fixes if it did not. Merging and tagging stay manual. Each release is
+proposed once; close the pull request to skip it. It can also be started from the
+Actions tab, with a dry-run option.
+
 ## Prebuilt libraries
 
 Most people want [Releases](../../releases) rather than a build. Each release is

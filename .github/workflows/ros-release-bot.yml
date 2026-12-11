@@ -1,0 +1,116 @@
+name: ROS release bot
+
+# Once a day, for each distro branch: if ros2/ros2 has published a release newer than
+# the branch's `# ros2-release:` pin, commit the updated repos file to bot/<tag> and
+# start the branch's build workflow on it. That build's `report` job then opens the
+# pull request into the distro branch:
+#   - build passed: a pull request to review; merge and tag it to release;
+#   - build failed: a draft pull request asking for patch fixes on that branch.
+# Each upstream release is proposed once: an existing bot/<tag> branch or any pull
+# request from it (also a closed one) stops the bot from proposing it again.
+#
+# Requires Settings > Actions > General > Workflow permissions >
+# "Allow GitHub Actions to create and approve pull requests".
+
+on:
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report what would change; push nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write       # push bot/* branches
+  actions: write        # start build.yml on them
+  pull-requests: read   # look for earlier bot pull requests
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [humble, jazzy, lyrical]
+    env:
+      DISTRO: ${{ matrix.distro }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout bot script
+        uses: actions/checkout@v4
+        with:
+          path: bot
+
+      - name: Checkout ${{ matrix.distro }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.distro }}
+          path: distro
+
+      - name: Look for a newer release
+        id: check
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^# ros2-release:[[:space:]]*//p' distro/ros2_java_android.repos)
+          found=$(python3 bot/.github/scripts/ros_release_bot.py latest "$DISTRO")
+          tag=${found%%$'\t'*}
+          name=${found#*$'\t'}
+          echo "pinned: $pinned, latest: $tag ($name)"
+          # Both are release-<distro>-<YYYYMMDD>, so they compare as strings.
+          if [[ ! "$tag" > "$pinned" ]]; then
+            echo "up to date"
+            exit 0
+          fi
+          branch="bot/${tag}"
+          if git -C distro ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "::notice::${DISTRO}: ${tag} already proposed on ${branch}"
+            exit 0
+          fi
+          prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state all --json number --jq length)
+          if [ "$prs" != 0 ]; then
+            echo "::notice::${DISTRO}: ${tag} already proposed (pull request from ${branch}, maybe closed)"
+            exit 0
+          fi
+          echo "::notice::${DISTRO}: ${name} (${tag}) is newer than ${pinned}"
+          {
+            echo "tag=${tag}"
+            echo "name=${name}"
+            echo "branch=${branch}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Update the repos file
+        if: steps.check.outputs.tag
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2> /dev/null || sudo apt-get install -y python3-yaml
+          python3 bot/.github/scripts/ros_release_bot.py bump distro/ros2_java_android.repos "$TAG" > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          git -C distro diff
+
+      - name: Push bot branch and start the build
+        if: steps.check.outputs.tag && !inputs.dry_run
+        env:
+          TAG: ${{ steps.check.outputs.tag }}
+          NAME: ${{ steps.check.outputs.name }}
+          BRANCH: ${{ steps.check.outputs.branch }}
+        run: |
+          set -euo pipefail
+          cd distro
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$BRANCH"
+          # The report goes in the commit message; build.yml's report job reads it
+          # from there for the pull request.
+          git commit -a -F - <<EOF
+          Update to ${NAME} (${TAG})
+
+          $(cat ../report.md)
+          EOF
+          git push origin "$BRANCH"
+          # A push made with GITHUB_TOKEN starts no workflows, but a dispatch does.
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          echo "::notice::${DISTRO}: pushed ${BRANCH} and started its build"
