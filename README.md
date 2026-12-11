@@ -167,3 +167,21 @@ and notes are generated automatically, reusing upstream's own release name.
 git tag release-lyrical-20260807
 git push origin release-lyrical-20260807
 ```
+
+### New upstream releases
+
+A bot on `main` (`.github/workflows/ros-release-bot.yml`) checks `ros2/ros2`
+daily. When a lyrical release newer than the pin is published, it updates
+`ros2_java_android.repos` on a `bot/<tag>` branch: every repository that matches
+the old release's `ros2.repos` moves to the new version, and deliberate deviations
+are kept and listed. It then builds that branch and opens a pull request into
+`lyrical`:
+
+- **build passed** — a pull request labelled `ready-to-release`. Review it, merge,
+  then tag as above.
+- **build failed** — a draft labelled `needs-patch`, with the failing step and
+  the end of the log. Push patch fixes to the `bot/<tag>` branch; each push
+  builds it again.
+
+Either way the pull request mentions the repository owner, so GitHub notifies
+you. Close it to skip that release; the bot proposes each release only once.
