@@ -141,10 +141,13 @@ repositories:
     type: git
     url: https://github.com/ros2/rmw_implementation.git
     version: 2.8.5
+  # Not in ros2.repos for humble. Pinned to a commit, not the humble branch, so a build
+  # is reproducible and patches/rmw_zenoh.patch keeps applying: 0.1.12 plus two
+  # fixes, the source of the 2026-11-28 releases. Bump by hand.
   ros2/rmw_zenoh:
     type: git
     url: https://github.com/ros2/rmw_zenoh.git
-    version: humble
+    version: 54386bcf2773b857a5535d69f40260661a2a8f0a
   ros2/rosidl:
     type: git
     url: https://github.com/ros2/rosidl.git
