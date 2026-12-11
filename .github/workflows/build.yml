@@ -189,3 +189,92 @@ jobs:
           files: |
             ros2-android-*.tar.gz
             SHA256SUMS.txt
+
+  # Only for the ROS release bot (ros-release-bot.yml on main), which commits an
+  # updated repos file to bot/<tag> and starts this workflow on it. Opens the pull
+  # request into the distro branch and mentions the repository owner: ready for
+  # review when the build passed, a draft asking for patch fixes when it failed.
+  report:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'bot/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write          # create the labels
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.build.result }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          branch="$GITHUB_REF_NAME"
+          tag="${branch#bot/}"
+          distro="${tag#release-}"; distro="${distro%%-*}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          title=$(git log -1 --format=%s)
+
+          if [ "$RESULT" = success ]; then
+            label=ready-to-release
+            cat > body.md <<EOF
+          @${OWNER} [${tag}](https://github.com/ros2/ros2/releases/tag/${tag}) is out. With the updated repos file the build **passed**: [build run](${run_url}) (the libraries are attached to it as artifacts).
+
+          **To release it:** review the changes below, merge, then tag the merged branch. CI builds the tag and publishes the release:
+
+          \`\`\`
+          git fetch origin
+          git tag -a ${tag} -m "${title}" origin/${distro}
+          git push origin ${tag}
+          \`\`\`
+
+          Then update the pin in main's README. Not releasing it? Close this pull request; the bot won't propose ${tag} again.
+          EOF
+          else
+            label=needs-patch
+            build_job=$(gh run view "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[] | select(.name == "build")')
+            failed_step=$(jq -r '[.steps[] | select(.conclusion == "failure") | .name] | first // "unknown"' <<< "$build_job")
+            job_id=$(jq -r .databaseId <<< "$build_job")
+            # Last lines of the job log, without the timestamps.
+            log=$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/logs" 2> /dev/null | tail -n 80 | cut -d' ' -f2- || true)
+            cat > body.md <<EOF
+          @${OWNER} [${tag}](https://github.com/ros2/ros2/releases/tag/${tag}) is out, but with the updated repos file the build **failed** at step \`${failed_step}\`: [build run](${run_url}). The patches in \`patches/\` probably need updating for the new upstream versions.
+
+          **To fix it:** push the fixes to this branch. Each push builds this pull request again.
+
+          \`\`\`
+          git fetch origin
+          git switch ${branch}
+          \`\`\`
+
+          When it builds, mark this pull request ready, merge, and tag it (\`git tag -a ${tag} origin/${distro}\`, then push the tag). Not releasing it? Close this pull request; the bot won't propose ${tag} again.
+
+          <details><summary>End of the build log</summary>
+
+          ~~~text
+          ${log}
+          ~~~
+
+          </details>
+          EOF
+          fi
+          printf '\n## Changes\n\n' >> body.md
+          git log -1 --format=%b >> body.md
+
+          gh label create ready-to-release --color 0e8a16 --description "Bot update that builds; review and release" --force
+          gh label create needs-patch --color d93f0b --description "Bot update that fails to build; patches need fixing" --force
+
+          existing=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            # Started again by hand: report on the open pull request.
+            gh pr edit "$existing" --add-label "$label"
+            gh pr comment "$existing" --body-file body.md
+          elif [ "$RESULT" = success ]; then
+            gh pr create --base "$distro" --head "$branch" --title "$title" --body-file body.md --label "$label"
+          else
+            gh pr create --base "$distro" --head "$branch" --title "$title" --body-file body.md --label "$label" --draft
+          fi
