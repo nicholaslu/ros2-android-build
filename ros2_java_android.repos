@@ -201,10 +201,13 @@ repositories:
     type: git
     url: https://github.com/ros2/rmw_implementation.git
     version: 2.15.6
+  # Not in ros2.repos for jazzy. Pinned to a commit, not the jazzy branch, so a build
+  # is reproducible and patches/rmw_zenoh.patch keeps applying: 0.2.13 plus two
+  # fixes, the source of the 2026-11-28 releases. Bump by hand.
   ros2/rmw_zenoh:
     type: git
     url: https://github.com/ros2/rmw_zenoh.git
-    version: jazzy
+    version: 5c4e4441e8944874c604cc26ac804bba8972fe7e
   ros2/ros2_tracing:
     type: git
     url: https://github.com/ros2/ros2_tracing.git
