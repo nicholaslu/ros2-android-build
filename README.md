@@ -22,7 +22,9 @@ single source of truth: CI refuses to publish a release whose tag disagrees with
 
 A [scheduled workflow](.github/workflows/ros-release-bot.yml) checks `ros2/ros2`
 daily. When a distro has a published release newer than its pin, the bot updates
-that branch's repos file on a `bot/<tag>` branch, builds it, and opens a pull
+that branch's repos file on a `bot/<tag>` branch (repositories missing from
+`ros2.repos`, such as `rmw_zenoh` on humble and jazzy, follow the distro's apt
+repository), builds it, and opens a pull
 request into the distro branch: ready for review if it built, a draft asking for
 patch fixes if it did not. Merging and tagging stay manual. Each release is
 proposed once; close the pull request to skip it. It can also be started from the
