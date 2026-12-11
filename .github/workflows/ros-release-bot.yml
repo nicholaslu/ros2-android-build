@@ -39,12 +39,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout bot script
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           path: bot
 
       - name: Checkout ${{ matrix.distro }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ matrix.distro }}
           path: distro
@@ -53,6 +53,11 @@ jobs:
         id: check
         run: |
           set -euo pipefail
+          # Each outcome goes to the run's summary page and annotations, not just the log.
+          status() {
+            echo "::notice::${DISTRO}: $1"
+            echo "**${DISTRO}**: $1" >> "$GITHUB_STEP_SUMMARY"
+          }
           pinned=$(sed -n 's/^# ros2-release:[[:space:]]*//p' distro/ros2_java_android.repos)
           found=$(python3 bot/.github/scripts/ros_release_bot.py latest "$DISTRO")
           tag=${found%%$'\t'*}
@@ -60,20 +65,20 @@ jobs:
           echo "pinned: $pinned, latest: $tag ($name)"
           # Both are release-<distro>-<YYYYMMDD>, so they compare as strings.
           if [[ ! "$tag" > "$pinned" ]]; then
-            echo "up to date"
+            status "up to date (pinned to ${pinned}, the latest release)"
             exit 0
           fi
           branch="bot/${tag}"
           if git -C distro ls-remote --exit-code --heads origin "$branch" > /dev/null; then
-            echo "::notice::${DISTRO}: ${tag} already proposed on ${branch}"
+            status "${tag} is out; already proposed on ${branch}"
             exit 0
           fi
           prs=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state all --json number --jq length)
           if [ "$prs" != 0 ]; then
-            echo "::notice::${DISTRO}: ${tag} already proposed (pull request from ${branch}, maybe closed)"
+            status "${tag} is out; already proposed (pull request from ${branch}, maybe closed)"
             exit 0
           fi
-          echo "::notice::${DISTRO}: ${name} (${tag}) is newer than ${pinned}"
+          status "${name} (${tag}) is newer than ${pinned}"
           {
             echo "tag=${tag}"
             echo "name=${name}"
@@ -88,8 +93,12 @@ jobs:
           set -euo pipefail
           python3 -c 'import yaml' 2> /dev/null || sudo apt-get install -y python3-yaml
           python3 bot/.github/scripts/ros_release_bot.py bump distro/ros2_java_android.repos "$TAG" > report.md
-          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          { echo; cat report.md; echo; } >> "$GITHUB_STEP_SUMMARY"
           git -C distro diff
+
+      - name: Dry run
+        if: steps.check.outputs.tag && inputs.dry_run
+        run: echo "Dry run, so nothing was pushed." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Push bot branch and start the build
         if: steps.check.outputs.tag && !inputs.dry_run
@@ -114,3 +123,4 @@ jobs:
           # A push made with GITHUB_TOKEN starts no workflows, but a dispatch does.
           gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
           echo "::notice::${DISTRO}: pushed ${BRANCH} and started its build"
+          echo "Pushed \`${BRANCH}\` and started its build; the pull request opens when the build ends." >> "$GITHUB_STEP_SUMMARY"
